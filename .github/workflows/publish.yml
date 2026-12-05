@@ -1,0 +1,48 @@
+name: Publish a tested build
+
+# Publishes the DMG produced by an earlier "Build GCompris for macOS" run as a
+# GitHub Release, without rebuilding, so the released file is exactly the one tested.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID of the build run whose DMG to publish"
+        required: true
+      version:
+        description: "GCompris version of that build (e.g. 26.2)"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Download DMG from build run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: artifact
+          merge-multiple: true
+
+      - name: Verify checksum
+        working-directory: artifact
+        run: |
+          ls -la
+          sha256sum -c *.sha256
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          gh release create "v${VERSION}" artifact/*.dmg artifact/*.sha256 \
+            --title "GCompris ${VERSION} for macOS (unofficial)" \
+            --notes-file RELEASE_NOTES.md
