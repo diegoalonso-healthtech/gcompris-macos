@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# GCompris' CMake converts sounds with `avconv ... -acodec libvo_aacenc OUT`.
+# avconv is long gone; translate the call to ffmpeg's built-in AAC encoder.
+args=()
+for a in "$@"; do
+  if [ "$a" = "libvo_aacenc" ]; then
+    args+=("aac")
+  else
+    args+=("$a")
+  fi
+done
+exec ffmpeg -nostdin -y "${args[@]}"

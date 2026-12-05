@@ -26,7 +26,7 @@ Everything happens in [`.github/workflows/build.yml`](.github/workflows/build.ym
 
 1. Download the official source release from `download.kde.org` (includes translations).
 2. Install Qt 6 and build tools with Homebrew.
-3. Convert sound files to AAC, the format GCompris uses on macOS.
+3. Convert sound files to AAC (the format GCompris uses on macOS) with ffmpeg.
 4. Build with CMake, including the `qml-box2d` physics module.
 5. Bundle Qt frameworks, plugins and QML modules with `macdeployqt`, sign ad-hoc and verify that nothing depends on Homebrew.
 6. Launch the app as a smoke test and package a `.dmg`.
