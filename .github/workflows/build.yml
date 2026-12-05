@@ -1,0 +1,114 @@
+name: Build GCompris for macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "GCompris version to build (e.g. 26.2). Leave empty for the latest upstream tag."
+        required: false
+        default: ""
+      publish:
+        description: "Publish the DMG as a GitHub Release"
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build.yml"
+      - "scripts/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Resolve GCompris version
+        id: ver
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(git ls-remote --tags https://github.com/KDE/gcompris \
+              | grep -oE 'refs/tags/V[0-9]+\.[0-9]+(\.[0-9]+)?$' \
+              | sed 's#refs/tags/V##' | sort -V | tail -1)
+          fi
+          echo "GCompris version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies
+        run: |
+          brew install qt ninja gettext ffmpeg
+          echo "QT_PREFIX=$(brew --prefix qt)" >> "$GITHUB_ENV"
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+          qmake --version || true
+
+      - name: Fetch GCompris source
+        run: scripts/fetch-source.sh "${{ steps.ver.outputs.version }}" src
+
+      - name: Convert OGG sounds to AAC (format used on macOS)
+        run: scripts/convert-audio.sh src
+
+      - name: Configure
+        run: |
+          EXTRA=""
+          if [ ! -d src/po ]; then
+            echo "::warning::No translations found in source, building English only"
+            EXTRA="-DSKIP_TRANSLATIONS=ON"
+          fi
+          cmake -S src -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+            -DQML_BOX2D_MODULE=submodule \
+            -DBUILD_SERVER=OFF \
+            -DCOMPRESSED_AUDIO=aac \
+            $EXTRA
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Package app bundle
+        run: scripts/package-app.sh build src "${{ steps.ver.outputs.version }}"
+
+      - name: Smoke test
+        run: scripts/smoke-test.sh dist/GCompris.app
+
+      - name: Create DMG
+        id: dmg
+        run: |
+          NAME="GCompris-${{ steps.ver.outputs.version }}-macOS-arm64-unofficial.dmg"
+          mkdir -p dmgroot
+          cp -R dist/GCompris.app dmgroot/
+          ln -s /Applications dmgroot/Applications
+          hdiutil create -volname "GCompris ${{ steps.ver.outputs.version }}" \
+            -srcfolder dmgroot -ov -format UDZO "$NAME"
+          shasum -a 256 "$NAME" | tee "$NAME.sha256"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dmg.outputs.name }}
+          path: |
+            ${{ steps.dmg.outputs.name }}
+            ${{ steps.dmg.outputs.name }}.sha256
+
+      - name: Publish release
+        if: ${{ github.event.inputs.publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          gh release create "$TAG" \
+            "${{ steps.dmg.outputs.name }}" "${{ steps.dmg.outputs.name }}.sha256" \
+            --title "GCompris ${{ steps.ver.outputs.version }} for macOS (unofficial)" \
+            --notes-file RELEASE_NOTES.md \
+            || gh release upload "$TAG" "${{ steps.dmg.outputs.name }}" "${{ steps.dmg.outputs.name }}.sha256" --clobber

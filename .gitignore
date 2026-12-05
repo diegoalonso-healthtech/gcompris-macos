@@ -1,0 +1,8 @@
+build/
+dist/
+src/
+dmgroot/
+*.dmg
+*.dmg.sha256
+source.tar.xz
+smoke.log
